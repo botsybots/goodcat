@@ -1,6 +1,6 @@
 /* Service Worker for Good Cat -- caches the app shell so it works offline
    once loaded, and still handles push notifications as before. */
-const CACHE_NAME = 'good-cat-v4';
+const CACHE_NAME = 'good-cat-v5';
 const APP_SHELL = [
   './',
   './index.html',

@@ -341,6 +341,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
   // switch rather than a durable preference.
   // Daily view is derived entirely from the existing commitments and history.
   function setupDashboard(){
+    document.body.insertAdjacentHTML('beforeend','<dialog id="progressDialog" aria-label="Progress"><form method="dialog"><strong>Progress</strong><button aria-label="Close progress">✕</button></form><article></article></dialog>');
     const nav = tabCommitments.parentElement;
     nav.insertAdjacentHTML('beforebegin', `
       <section id="dailyHero"><div><small id="dateLine"></small><h2 id="greeting"></h2>
@@ -366,6 +367,125 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     tabCommitments.hidden=true;
     document.querySelector('.container').dataset.page='commitments';
     switchTab('commitments');
+  }
+
+  // Rebuild rewards from synced history. No additional storage or writes.
+  function activityRun(days,today){
+    let run=0,best=0,shield=false,used='',last='';
+    for(const day of [...days].sort()){
+      if(day>today) break;
+      if(last && day!==nextLocalDate(last)){
+        if(shield && day===nextLocalDate(nextLocalDate(last))){
+          shield=false;
+          used=nextLocalDate(last);
+        }else{
+          run=0;
+          shield=false;
+          used='';
+        }
+      }
+      run++;
+      if(run%5===0) shield=true;
+      best=Math.max(best,run);
+      last=day;
+    }
+    const yesterday=prevLocalDate(today);
+    if(last && last<yesterday){
+      if(shield && last===prevLocalDate(yesterday)){
+        shield=false;
+        used=yesterday;
+      }else{
+        run=0;
+        shield=false;
+        used='';
+      }
+    }
+    return {run,best,shield,used,last};
+  }
+
+  function progressView(today,team,due,n,cat,tasks){
+    due=due.filter(c=>c.for===currentUser || c.for==='both');
+    const partner=otherUserId(currentUser);
+    const logs=state.commitments.filter(c=>!isTrackerSchedule(c));
+    const daysFor=id=>new Set(logs.filter(c=>c.for===id||c.for==='both')
+      .flatMap(c=>c.history||[]).filter(d=>d<=today));
+    const mine=daysFor(currentUser), theirs=daysFor(partner);
+    const streak=activityRun(mine,today);
+    const pair=activityRun(new Set([...mine].filter(d=>theirs.has(d))),today);
+    const personal=logs.filter(c=>c.for===currentUser||c.for==='both');
+    const total=personal.reduce((sum,c)=>sum+(c.history||[]).length,0);
+    const joint=personal.filter(c=>c.for==='both');
+    const done=c=>c.history?.includes(today)||(isDeadlineSchedule(c)&&c.history?.length>0);
+    const available=logs.filter(c=>c.enabled&&(!c.createdAt||c.createdAt<=today));
+    const quests=[];
+    if(available.some(c=>(c.for===currentUser||c.for==='both')&&isScheduledDay(c,today)&&(!isDeadlineSchedule(c)||!done(c)))||mine.has(today))
+      quests.push(['First step','Log one commitment',mine.has(today)]);
+    if(due.length>1) quests.push(['Clear the list','Finish today’s scheduled tasks',due.every(done)]);
+    if(due.some(c=>c.for==='both')) quests.push(['Side by side','Finish a shared task',due.some(c=>c.for==='both'&&done(c))]);
+    if(quests.length<3 && available.some(c=>c.for===partner))
+      quests.push(['Cheerleader','Send '+userName(partner)+' a paw in Together',available.some(c=>c.for===partner&&hasPawedToday(c))]);
+    const score=quests.filter(q=>q[2]).length;
+    const won=quests.length>0&&score===quests.length;
+    const awards=[
+      ['First steps','1 completion',total>=1],
+      ['Double act','Finish a joint task',joint.some(c=>c.history?.length)],
+      ['Regular','3 active days in a row',streak.best>=3],
+      ['Dynamic duo','3 days together',pair.best>=3],
+      ['Creature of habit','7 active days in a row',streak.best>=7],
+      ['On a roll','30 active days in a row',streak.best>=30],
+      ['Bots approves','100 completions',total>=100],
+      ['Nine lives','9 days together',pair.best>=9]
+    ];
+    const earned=awards.filter(a=>a[2]).length;
+    const xp=state.usersXp?.[currentUser]??0;
+    const rank=levelForXp(xp),idx=LEVELS.indexOf(rank),next=LEVELS[idx+1];
+    const pct=next?Math.max(0,100*(xp-rank.xp)/(next.xp-rank.xp)):100;
+    const run=team?pair:streak;
+    const summary=document.createElement('button');
+    summary.className='progressLink'; summary.setAttribute('aria-label','Open progress, quests and badges');
+    summary.setAttribute('aria-haspopup','dialog');
+    summary.innerHTML=`<span>${run.run} day${run.run===1?'':'s'} ${team?'together':'in a row'}${run.shield?' ❄':''}</span><span>${team?earned+' badges':won?'★ Quests complete':quests.length?score+'/'+quests.length+' quests':'Progress'}  ›</span>`;
+    tasks.prepend(summary);
+    const cheer=team?pair.last===today:mine.has(today);
+    const pickLine=arr=>arr[(parseLocalDate(today).getDate()+n+score)%arr.length];
+    const line=team?(cheer?'Both humans accounted for. The sofa is yours.':'Open a partner habit below to send a paw.'):
+      won?'All quests done. Let’s knock something off a shelf.':
+      cheer?(streak.shield?'I hid a streak freeze for you. Don’t tell Bots.':pickLine(['I heard a tick. Was that you? Do it again!','Look at us being responsible. Weird.','Quick, take the credit before Bots wakes up.'])):
+      streak.run?'Your streak is under observation. One check-in will do.':
+      !quests.length?'A quiet day. I’ve reserved us a sunbeam.':
+      pickLine(['I’ll supervise from the sofa.','One small task. Then we can discuss lunch.','The council will accept a modest start.']);
+    cat.querySelector('div').innerHTML='<b>'+(cheer?'Little One':'Bots')+'</b><br>'+line;
+    cat.querySelector('path').setAttribute('fill',cheer?'#ac9984':'#ee9948');
+    const panel=document.querySelector('#progressDialog');
+    function list(items){
+      return items.map(([name,desc,yes])=>`<div class="reward ${yes?'earned':''}"><span>${yes?'★':'○'}</span><div><b>${name}</b><small>${desc}</small></div></div>`).join('');
+    }
+    function runText(r){
+      return r.run+' active day'+(r.run===1?'':'s')+' · Best '+r.best+(r.shield?' · ❄ Freeze ready':r.used?' · Frozen '+r.used:'');
+    }
+    function fill(){
+      panel.querySelector('article').innerHTML=`
+        <section class="rank"><small>LEVEL ${idx+1} OF ${LEVELS.length}</small><h2>${rank.name}</h2>
+        <progress aria-label="Level progress" max="100" value="${pct}"></progress>
+        ${xp} XP · ${next?(next.xp-xp)+' XP to '+next.name:'Highest rank'}</section>
+        <h3>Daily quests · ${score}/${quests.length}</h3>
+        ${list(quests)||'No quests due today.'}
+        ${won?'<p class="gold">★ Golden Paw earned for today</p>':''}
+        <h3>Your streak</h3>${runText(streak)}
+        <h3>Together</h3>${runText(pair)}
+        <p>Log one task a day. For Together, each of you logs one, or a shared task counts for both. Every five active days in a run earns one automatic freeze (maximum one). It protects a missed day without adding to your count. Lives and habit streaks follow their own rules.</p>
+        <h3>Badges · ${earned}/${awards.length}</h3>${list(awards)}
+        <p>Badges and streaks reflect saved task history. Trackers stay separate. Quests refresh daily and award a Golden Paw. Your usual XP rules still apply.</p>
+        <details><summary>All levels</summary>${LEVELS.map(l=>'<p>'+l.name+' · '+l.xp+' XP</p>').join('')}</details>`;
+    }
+    summary.onclick=()=>{fill();panel.showModal();panel.scrollTop=0};
+    if(panel.open){
+      if(!authToken){panel.close();return}
+      const expanded=panel.querySelector('details').open,top=panel.scrollTop;
+      fill();
+      panel.querySelector('details').open=expanded;
+      panel.scrollTop=top;
+    }
   }
 
   function paintDashboard(){
@@ -428,6 +548,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     const won=due.length && !left;
     cat.innerHTML='<svg viewBox="0 0 80 72" aria-hidden="true"><path fill="'+(won?'#ac9984':'#ee9948')+'" d="M7 39L8 4 28 17Q40 14 52 17L72 4 73 39Q80 66 40 68Q0 66 7 39"/><path stroke="#884826" stroke-width="4" stroke-linecap="round" d="M33 18l2 7m6-8v10m8-9-2 7"/><path stroke="#382c25" fill="none" stroke-width="3" stroke-linecap="round" d="M18 39q5 -7 10 0M52 39q5 -7 10 0M32 50q4 6 8 0q4 6 8 0M37 46h6l-3 4z"/></svg><div><b>'+(won?'Little One':'Bots')+'</b><br>'+(won?'Excellent. Now we can cause trouble.':team?'Tap a partner habit below to send a paw.':n?'I saw that. I’m quietly impressed.':'I’ll supervise from the sofa.')+'</div>';
     tasks.append(cat);
+    progressView(today,team,due,n,cat,tasks);
   }
 
   function switchTab(tab){
@@ -1987,6 +2108,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
   }
 
   function setToken(t){
+    if(!t) document.querySelector('#progressDialog')?.close();
     authToken = t;
     if(t){
       localStorage.setItem('accountability:token', t);

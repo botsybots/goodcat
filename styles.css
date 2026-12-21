@@ -2075,3 +2075,21 @@ input:not([type=checkbox]),select{min-width:0;font-size:16px}
 .inline-add-btn,.collapse-toggle{width:44px;height:44px}
 #authGate{z-index:90}
 @media(max-width:380px){.container{padding:12px}#dailyHero{padding:16px}.panel-content{padding:16px}}
+
+.progressLink,#progressDialog form{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px}
+.progressLink{background:#e5efdc;border:none;box-shadow:none;padding:10px 14px;font-size:14px;margin:14px 0 0;color:#194d3d}
+.progressLink+.dayTitle{margin-top:8px}
+#progressDialog{width:min(440px,95vw);max-height:88dvh;overscroll-behavior:contain;border:none;border-radius:24px;padding:0;color:var(--ink);background:var(--bg);font-size:15px}
+#progressDialog::backdrop{background:#102e286e}
+#progressDialog form{position:sticky;top:0;background:var(--bg);padding:10px 18px;font-size:20px;z-index:1}
+#progressDialog article{padding:0 18px 22px}
+#progressDialog h3{margin:19px 0 6px}
+#progressDialog p,.reward small{display:block;color:#50645b;font-size:14px}
+.rank{background:#164c40;color:#fff9e7;border-radius:20px;padding:18px}
+.rank small{letter-spacing:1px;color:#d5f17e}
+.rank progress{display:block;width:100%;margin:8px 0;accent-color:#d5f17e}
+.reward{display:flex;align-items:center;gap:12px;padding:9px 13px;background:white;border-radius:14px;margin:6px 0}
+.reward span{font-size:21px;color:#74867d}
+.reward.earned span{color:#956007}
+#progressDialog .gold{background:#ffdf9e;padding:12px;border-radius:14px;color:#614109;font-weight:800}
+#progressDialog summary{cursor:pointer;font-weight:800;padding:12px 0}
