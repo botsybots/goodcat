@@ -339,7 +339,104 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
   // Top-level tab switch between the commitments dashboard and the shared
   // to-do list -- not persisted across reloads, since it's a quick glance
   // switch rather than a durable preference.
+  // Daily view is derived entirely from the existing commitments and history.
+  function setupDashboard(){
+    const nav = tabCommitments.parentElement;
+    nav.insertAdjacentHTML('beforebegin', `
+      <section id="dailyHero"><div><small id="dateLine"></small><h2 id="greeting"></h2>
+      <span id="myPoints"></span></div><div id="dailyRing"><strong></strong></div></section>
+      <nav id="primaryNav" aria-label="Main"><button>Today</button><button>Together</button><button>Home</button></nav>
+      <div id="dailyTasks"></div>
+      <div id="teamTools"><button>Weekly leaderboard</button><button>Suggest a habit</button></div>`);
+    const mainNav = document.querySelector('#primaryNav');
+    const more=document.createElement('button');
+    more.id='showAll';
+    more.textContent='All commitments ↓';
+    more.setAttribute('aria-expanded','false');
+    more.onclick=()=>{
+      const open=commitmentsView.classList.toggle('expanded');
+      more.setAttribute('aria-expanded',String(open));
+      more.textContent=open?'Hide all commitments ↑':'All commitments ↓';
+    };
+    jointSection.before(more);
+    mainNav.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>switchTab(['commitments','together','todos'][i]));
+    const actions = document.querySelectorAll('#teamTools button');
+    actions[0].onclick=()=>btnLeaderboard.click();
+    actions[1].onclick=()=>btnSuggest.click();
+    tabCommitments.hidden=true;
+    document.querySelector('.container').dataset.page='commitments';
+    switchTab('commitments');
+  }
+
+  function paintDashboard(){
+    const hero=document.querySelector('#dailyHero');
+    if(!hero) return;
+    const page=document.querySelector('.container').dataset.page;
+    const team=page==='together';
+    const today=appToday();
+    const due=state.commitments.filter(c=>c.enabled && (team || c.for===currentUser || c.for==='both')
+      && (!c.createdAt || c.createdAt<=today) && !isWeeklyTargetSchedule(c)
+      && !isTrackerSchedule(c) && isScheduledDay(c,today));
+    const completed=c=>isDeadlineSchedule(c) ? !!c.history?.length : !!c.history?.includes(today);
+    const n=due.filter(completed).length, left=due.length-n;
+    const name=userName(currentUser);
+    const xp=state.usersXp?.[currentUser];
+    document.querySelector('#dateLine').textContent=getEffectiveNow().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
+    document.querySelector('#greeting').textContent=team?'Team challenge':due.length && !left?'All done!':'Hi, '+name;
+    document.querySelector('#myPoints').textContent=team?'Shared habits count once':(xp==null?'':levelForXp(xp).name+' · '+xp+' XP  ·  ')+'♥ '+(state.lives?.[currentUser]??9)+' / 9';
+    const ring=document.querySelector('#dailyRing');
+    ring.style.setProperty('--fill',(due.length?100*n/due.length:0)+'%');
+    ring.firstElementChild.textContent=due.length?n+' / '+due.length:'—';
+    ring.setAttribute('aria-label',n+' of '+due.length+' scheduled tasks complete');
+    const tasks=document.querySelector('#dailyTasks');
+    tasks.replaceChildren();
+    const head=document.createElement('div');
+    head.className='dayTitle';
+    head.innerHTML='<h2></h2><button aria-label="New commitment">+ Add</button>';
+    head.firstChild.textContent=!due.length?'Nothing due today':left?left+' left today':'Day complete';
+    head.lastChild.onclick=()=>addButton.click();
+    tasks.append(head);
+    if(team){
+      head.lastChild.remove();
+      for(const id of [currentUser,otherUserId(currentUser)]){
+        const list=due.filter(c=>c.for===id || c.for==='both');
+        const line=document.createElement('div');
+        line.className='teamLine';
+        line.textContent=userName(id)+' · '+list.filter(completed).length+' of '+list.length;
+        const bar=document.createElement('progress');
+        bar.max=list.length||1;bar.value=list.filter(completed).length;
+        line.append(bar); tasks.append(line);
+      }
+    }else{
+      for(const c of due.sort((a,b)=>Number(completed(a))-Number(completed(b)))){
+        const row=document.createElement('div'),done=completed(c);
+        row.className='dayRow'+(done?' checked':'');
+        row.innerHTML='<button class="dayName"><b></b><small></small></button><button class="check"></button>';
+        row.querySelector('b').textContent=c.text;
+        row.querySelector('small').textContent=[c.for==='both'?'Together':'',c.label,isDeadlineSchedule(c)?'Due today':c.reminderEnabled?c.reminderTime:''].filter(Boolean).join(' · ') || getScheduleDescription(c);
+        row.firstChild.onclick=()=>openCommitDetail(c);
+        const check=row.lastChild;
+        check.textContent=done?'✓':'';
+        check.setAttribute('aria-label',(done?'Undo ':'Complete ')+c.text);
+        check.setAttribute('aria-pressed',String(done));
+        check.onclick=()=>{if(appToday()===today)toggleCommitDone(c);else renderList()};
+        tasks.append(row);
+      }
+    }
+    const cat=document.createElement('div');
+    cat.className='coach';
+    const won=due.length && !left;
+    cat.innerHTML='<svg viewBox="0 0 80 72" aria-hidden="true"><path fill="'+(won?'#ac9984':'#ee9948')+'" d="M7 39L8 4 28 17Q40 14 52 17L72 4 73 39Q80 66 40 68Q0 66 7 39"/><path stroke="#884826" stroke-width="4" stroke-linecap="round" d="M33 18l2 7m6-8v10m8-9-2 7"/><path stroke="#382c25" fill="none" stroke-width="3" stroke-linecap="round" d="M18 39q5 -7 10 0M52 39q5 -7 10 0M32 50q4 6 8 0q4 6 8 0M37 46h6l-3 4z"/></svg><div><b>'+(won?'Little One':'Bots')+'</b><br>'+(won?'Excellent. Now we can cause trouble.':team?'Tap a partner habit below to send a paw.':n?'I saw that. I’m quietly impressed.':'I’ll supervise from the sofa.')+'</div>';
+    tasks.append(cat);
+  }
+
   function switchTab(tab){
+    const home=tab==='todos'||tab==='shopping';
+    document.querySelector('.container').dataset.page=tab;
+    document.querySelectorAll('#primaryNav button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===(home?2:tab==='together'?1:0))));
+    paintDashboard();
+    if(tab==='together') tab='commitments';
+
     const tabs = { commitments: { btn: tabCommitments, view: commitmentsView }, todos: { btn: tabTodos, view: todosView }, shopping: { btn: tabShopping, view: shoppingView } };
     Object.entries(tabs).forEach(([name, { btn, view }]) => {
       const active = name === tab;
@@ -925,6 +1022,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     // asked to acknowledge, so the reset -- which needs both acks -- could
     // sit unresolved indefinitely). Both banners show together so both
     // people can acknowledge, even if only one of them is actually at 0.
+    paintDashboard();
     const councilActive = state.lives.anna <= 0 || state.lives.jordan <= 0;
     updateCouncilBanner(councilAnna, councilCatAnna, ackAnna, 'anna', councilActive);
     updateCouncilBanner(councilJordan, councilCatJordan, ackJordan, 'jordan', councilActive);
@@ -940,6 +1038,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     }
     paint(levelAnna, 'anna');
     paint(levelJordan, 'jordan');
+    paintDashboard();
   }
 
   function findNextReminderDateForWeekly(commit, nowDate){
@@ -1022,6 +1121,8 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     columns.appendChild(mineSection);
     columns.appendChild(otherSection);
     mineSection.classList.remove('is-collapsed');
+    mineSection.classList.add('mine');
+    otherSection.classList.remove('mine');
 
     const myActions = document.getElementById('panel-actions-' + currentUser);
     if(myActions && addButton){
@@ -1450,7 +1551,11 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
       targetList.innerHTML = '<li class="empty-state small muted">Nothing here yet. Tap + and give the Good Cat something to keep an eye on.</li>';
       return;
     }
-    visible.forEach(c => targetList.appendChild(buildHeadlineCard(c)));
+    visible.forEach(c => {
+      const row=buildHeadlineCard(c);
+      if(!c.enabled || c.createdAt>appToday() || isTrackerSchedule(c) || isWeeklyTargetSchedule(c) || !isScheduledDay(c,appToday())) row.classList.add('extra');
+      targetList.appendChild(row);
+    });
   }
 
   function renderJointCommitments(){
@@ -1459,7 +1564,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     const visible = state.commitments.filter(c => c.for === 'both');
     jointSection.classList.toggle('hidden', visible.length === 0);
     if(visible.length === 0) return;
-    visible.forEach(c => commitListJoint.appendChild(buildHeadlineCard(c)));
+    renderCommitmentsForUser('both', commitListJoint);
   }
 
   function commitBadgesHtml(c){
@@ -3370,6 +3475,7 @@ import { isSoundEnabled, setSoundEnabled, playSound } from './sound.js';
     if(commitItem && (commitItem.for === currentUser || commitItem.for === 'both')) pushCommitmentToServer(commitItem);
   });
 
+  setupDashboard();
   // Initial render
   renderUsers();
   renderList();
